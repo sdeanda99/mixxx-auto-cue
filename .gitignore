@@ -1,0 +1,14 @@
+.venv/
+models/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.pyo
+*.bak*
+*.sqlite
+tmp/
+edm_hiphop_manifest.json
+*.egg-info/
+.egg-info/
+build/
+dist/
