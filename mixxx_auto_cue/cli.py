@@ -143,6 +143,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Comma-separated list of Mixxx track IDs to analyze (e.g. 1,29,47).",
     )
     parser.add_argument(
+        "--new",
+        action="store_true",
+        help="Analyze every track that has no hotcues and no locked BPM.",
+    )
+    parser.add_argument(
         "--from-manifest",
         default=None,
         help="Analyze all EDM and Hip-Hop tracks listed in a manifest JSON file.",
@@ -202,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         out_manifest = Path(args.manifest).expanduser().resolve()
         manifest = classify_library(db_path, out_manifest=out_manifest)
         _print_classify_summary(manifest, out_manifest)
-        if not (args.pilot or args.tracks or args.from_manifest):
+        if not (args.pilot or args.tracks or args.from_manifest or args.new):
             return 0
 
     # Determine selected track IDs
@@ -213,6 +218,13 @@ def main(argv: list[str] | None = None) -> int:
         selected_ids.extend(_parse_track_ids(args.tracks))
     if args.from_manifest:
         selected_ids.extend(_load_manifest_track_ids(args.from_manifest))
+
+    if args.new:
+        new_ids = MixxxDB(db_path).new_track_ids()
+        if not new_ids and not selected_ids:
+            print("No new tracks: everything in the library already has cues.")
+            return 0
+        selected_ids.extend(new_ids)
 
     # Deduplicate preserving order
     seen: set[int] = set()
@@ -227,6 +239,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     db = MixxxDB(db_path)
+    if not args.dry_run:
+        # Fail now rather than after minutes of analysis.
+        db.ensure_mixxx_closed()
     rows = db.get_tracks(track_ids)
     if not rows:
         print(f"No matching active tracks found in {db_path} for IDs: {track_ids}", file=sys.stderr)

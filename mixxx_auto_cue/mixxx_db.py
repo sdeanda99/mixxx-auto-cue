@@ -6,19 +6,28 @@ from datetime import datetime
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 import time
 from typing import Any
 
 from . import TrackAnalysis
 from .beatgrid_proto import encode_beatgrid_20
 
-DEFAULT_DB_PATH = Path("~/.mixxx/mixxxdb.sqlite")
+# The official macOS build of Mixxx is sandboxed and keeps its library here.
+DEFAULT_DB_PATH = (
+    Path(
+        "~/Library/Containers/org.mixxx.mixxx/Data/Library/Application Support/Mixxx/mixxxdb.sqlite"
+    )
+    if sys.platform == "darwin"
+    else Path("~/.mixxx/mixxxdb.sqlite")
+)
 DEFAULT_CRATE_NAME = "EDM + Hip-Hop (Auto-Cued)"
 
 
 def _is_mixxx_running() -> bool:
     result = subprocess.run(
-        ["pgrep", "-x", "mixxx"],
+        # -i: the process is "mixxx" on Linux and "Mixxx" on macOS.
+        ["pgrep", "-ix", "mixxx"],
         check=False,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -35,7 +44,7 @@ class MixxxDB:
 
     def __init__(
         self,
-        db_path: str | Path = "~/.mixxx/mixxxdb.sqlite",
+        db_path: str | Path = DEFAULT_DB_PATH,
         *,
         allow_tmp_db: bool = False,
     ) -> None:
@@ -129,6 +138,28 @@ class MixxxDB:
         try:
             rows = conn.execute(base_sql, params).fetchall()
             return [dict(row) for row in rows]
+        finally:
+            conn.close()
+
+    def new_track_ids(self) -> list[int]:
+        """Active tracks nobody has cued yet: no hotcues and BPM not locked."""
+        conn = self._connect_ro()
+        try:
+            rows = conn.execute(
+                """
+                SELECT l.id
+                FROM library l
+                JOIN track_locations tl ON l.location = tl.id
+                WHERE l.mixxx_deleted = 0
+                  AND tl.fs_deleted = 0
+                  AND COALESCE(l.bpm_lock, 0) = 0
+                  AND NOT EXISTS (
+                      SELECT 1 FROM cues c WHERE c.track_id = l.id AND c.type = 1
+                  )
+                ORDER BY l.id
+                """
+            ).fetchall()
+            return [int(row["id"]) for row in rows]
         finally:
             conn.close()
 

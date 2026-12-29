@@ -35,6 +35,17 @@ Stock beat trackers often leave a subtle phase offset (5–25 ms) or drift slowl
 | HC 7 | `6` | `Switch` | `#06B6D4` | Secondary bridge / beat switch / 3rd climax (optional) |
 | HC 8 | `7` | `Outro` | `#A855F7` | Clean mix-out Bar-1 downbeat near `[76%..94%]` |
 
+## macOS: cue newly added songs
+
+```bash
+./install-macos.sh      # once
+mixxx-cue-new           # after adding songs
+```
+
+In Mixxx, run *Library -> Rescan Library* so the new songs are listed, quit
+Mixxx, then run `mixxx-cue-new`. It only touches tracks with no hotcues and no
+locked BPM, and backs up the library first.
+
 ## Usage
 
 Always activate or call the project virtualenv (`.venv/bin/python`).

@@ -13,9 +13,14 @@ from mixxx_auto_cue import HOTCUE_SLOTS, HotcueSpec, TrackAnalysis
 from mixxx_auto_cue.beatgrid_proto import decode_beatgrid_20, encode_beatgrid_20
 from mixxx_auto_cue.classifier import classify_library
 from mixxx_auto_cue.export_pacu import export_db_for_host
-from mixxx_auto_cue.mixxx_db import MixxxDB
+from mixxx_auto_cue.mixxx_db import DEFAULT_DB_PATH, MixxxDB
 
 REAL_DB_PATH = Path("~/.mixxx/mixxxdb.sqlite").expanduser().resolve()
+
+# These read the author's own library (specific track ids, 80+ beatgrids).
+needs_author_library = pytest.mark.skipif(
+    not REAL_DB_PATH.is_file(), reason="needs the author's Mixxx library at ~/.mixxx"
+)
 
 
 def _copy_real_db_to_tmp(tmp_path: Path, name: str = "mixxxdb_copy.sqlite") -> Path:
@@ -46,6 +51,7 @@ def test_hotcue_palette_contract() -> None:
     assert HOTCUE_SLOTS == expected
 
 
+@needs_author_library
 def test_beatgrid_proto_known_vectors_and_real_db_roundtrip() -> None:
     assert encode_beatgrid_20(92.0, 6192).hex().upper() == "0A09090000000000005740120308B030"
     assert decode_beatgrid_20(bytes.fromhex("0A09090000000000005740120308B030")) == (92.0, 6192)
@@ -130,6 +136,7 @@ def _make_sample_analysis(
     )
 
 
+@needs_author_library
 def test_mixxx_db_overwrite_and_non_hotcue_preservation(tmp_path: Path) -> None:
     tmp_db = _copy_real_db_to_tmp(tmp_path)
     db = MixxxDB(tmp_db, allow_tmp_db=True)
@@ -180,6 +187,7 @@ def test_mixxx_db_overwrite_and_non_hotcue_preservation(tmp_path: Path) -> None:
     assert db.verify_integrity()
 
 
+@needs_author_library
 def test_mixxx_db_preserve_existing_hotcues_and_update_main_cue(tmp_path: Path) -> None:
     tmp_db = _copy_real_db_to_tmp(tmp_path)
     db = MixxxDB(tmp_db, allow_tmp_db=True)
@@ -218,6 +226,7 @@ def test_mixxx_db_preserve_existing_hotcues_and_update_main_cue(tmp_path: Path) 
     assert db.verify_integrity()
 
 
+@needs_author_library
 def test_mixxx_db_crates_backup_and_restore(tmp_path: Path) -> None:
     tmp_db = _copy_real_db_to_tmp(tmp_path)
     db = MixxxDB(tmp_db, allow_tmp_db=True)
@@ -253,7 +262,8 @@ def test_mixxx_db_crates_backup_and_restore(tmp_path: Path) -> None:
 
 
 def test_mixxx_db_refuses_write_when_mixxx_running(monkeypatch: pytest.MonkeyPatch) -> None:
-    db = MixxxDB(REAL_DB_PATH)
+    # The guard only protects the live library, wherever this platform keeps it.
+    db = MixxxDB(DEFAULT_DB_PATH)
     monkeypatch.setattr(
         subprocess,
         "run",
@@ -263,6 +273,7 @@ def test_mixxx_db_refuses_write_when_mixxx_running(monkeypatch: pytest.MonkeyPat
         db.ensure_mixxx_closed(timeout_sec=0.0)
 
 
+@needs_author_library
 def test_classifier_against_real_library(tmp_path: Path) -> None:
     manifest_path = tmp_path / "manifest.json"
     manifest = classify_library(REAL_DB_PATH, out_manifest=manifest_path)
@@ -287,6 +298,7 @@ def test_classifier_against_real_library(tmp_path: Path) -> None:
     assert by_id[697]["category"] == "EDM", f"Votabias should not be excluded: {by_id[697]}"
 
 
+@needs_author_library
 def test_export_db_for_host(tmp_path: Path) -> None:
     src_db = _copy_real_db_to_tmp(tmp_path, name="src.sqlite")
     out_db = tmp_path / "exported" / "pacu_mixxxdb.sqlite"
