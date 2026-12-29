@@ -23,7 +23,7 @@ FEATURE_SR = 22050
 KICK_HOP = 128          # ~2.902 ms per frame at 44.1 kHz
 KICK_WIN = 512          # ~11.6 ms Hann RMS window suppresses 60 Hz cycle ripple
 FEATURE_HOP = 512       # ~23.22 ms per frame at 22.05 kHz
-DEFAULT_MODEL_PATH = Path("/home/slientbob/Projects/mixxx-auto-cue/models/beat_this-final0.ckpt")
+DEFAULT_MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "beat_this-final0.ckpt"
 
 MIN_BPM = 72.0
 MAX_BPM = 180.0
@@ -1069,7 +1069,7 @@ def analyze_track(
     artist: str | None = None,
     old_bpm: float | None = None,
     duration_sec: float | None = None,
-    model_path: str | Path | None = "/home/slientbob/Projects/mixxx-auto-cue/models/beat_this-final0.ckpt",
+    model_path: str | Path | None = DEFAULT_MODEL_PATH,
 ) -> TrackAnalysis:
     """Analyze a track for constant BeatGrid-2.0 kick-phase lock and up to 8 Bar-1 hotcues."""
     audio_path = Path(path)

@@ -1,5 +1,7 @@
 # mixxx-auto-cue
 
+Developing on Linux, macOS or Windows: see [AGENTS.md](AGENTS.md).
+
 Constant **BeatGrid-2.0** kick-phase quantization and automatic 8-slot **Hotcue** placement for Mixxx (`~/.mixxx/mixxxdb.sqlite`), tailored for EDM and Hip-Hop libraries.
 
 ## Why?
@@ -34,6 +36,17 @@ Stock beat trackers often leave a subtle phase offset (5–25 ms) or drift slowl
 | HC 6 | `5` | `DROP 2` | `#EC4899` | Second major drop / final chorus peak |
 | HC 7 | `6` | `Switch` | `#06B6D4` | Secondary bridge / beat switch / 3rd climax (optional) |
 | HC 8 | `7` | `Outro` | `#A855F7` | Clean mix-out Bar-1 downbeat near `[76%..94%]` |
+
+## macOS: cue newly added songs
+
+```bash
+./install-macos.sh      # once
+mixxx-cue-new           # after adding songs
+```
+
+In Mixxx, run *Library -> Rescan Library* so the new songs are listed, quit
+Mixxx, then run `mixxx-cue-new`. It only touches tracks with no hotcues and no
+locked BPM, and backs up the library first.
 
 ## Usage
 

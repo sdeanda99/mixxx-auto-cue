@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Beatgrid and hotcue every song in Mixxx that has none yet. Songs cued before
+# (by you or by this tool) are left alone. A library backup is made first.
+# Extra arguments are passed on, e.g.  mixxx-cue-new --dry-run
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+cd "$ROOT"
+exec .venv/bin/python -m mixxx_auto_cue.cli --new "$@"
