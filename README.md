@@ -1,5 +1,7 @@
 # mixxx-auto-cue
 
+Developing on Linux, macOS or Windows: see [AGENTS.md](AGENTS.md).
+
 Constant **BeatGrid-2.0** kick-phase quantization and automatic 8-slot **Hotcue** placement for Mixxx (`~/.mixxx/mixxxdb.sqlite`), tailored for EDM and Hip-Hop libraries.
 
 ## Why?
