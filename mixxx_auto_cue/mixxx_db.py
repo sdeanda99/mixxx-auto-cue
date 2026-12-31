@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from datetime import datetime
+import math
 from pathlib import Path
 import sqlite3
 import subprocess
 import time
 from typing import Any
 
-from . import TrackAnalysis
-from .beatgrid_proto import encode_beatgrid_20
+from . import HotcueSpec, TrackAnalysis
+from .beatgrid_proto import encode_beatgrid_20, encode_beatmap_10
 
 DEFAULT_DB_PATH = Path("~/.mixxx/mixxxdb.sqlite")
 DEFAULT_CRATE_NAME = "EDM + Hip-Hop (Auto-Cued)"
@@ -219,6 +220,86 @@ class MixxxDB:
                             """,
                             (analysis.track_id, primary.position, int(primary.color)),
                         )
+        finally:
+            conn.close()
+
+    def write_beatmap_and_cues(
+        self,
+        track_id: int,
+        beat_frames: list[int],
+        nominal_bpm: float,
+        hotcues: list[HotcueSpec],
+        overwrite_hotcues: bool = True,
+    ) -> None:
+        """Write variable-tempo BeatMap-1.0, locked nominal BPM, and hotcues for one track."""
+        self.ensure_mixxx_closed()
+        bpm_f = float(nominal_bpm)
+        if not math.isfinite(bpm_f) or bpm_f <= 0.0:
+            raise ValueError(f"nominal_bpm must be finite and positive, got {nominal_bpm!r}")
+        beats_blob = encode_beatmap_10(beat_frames)
+        tid = int(track_id)
+
+        conn = self._connect_rw()
+        try:
+            with conn:
+                exists = conn.execute(
+                    "SELECT id FROM library WHERE id = ?",
+                    (tid,),
+                ).fetchone()
+                if exists is None:
+                    raise ValueError(f"Track id {tid} not found in library")
+
+                conn.execute(
+                    """
+                    UPDATE library
+                    SET bpm = ?,
+                        beats = ?,
+                        beats_version = 'BeatMap-1.0',
+                        beats_sub_version = '',
+                        bpm_lock = 1
+                    WHERE id = ?
+                    """,
+                    (bpm_f, beats_blob, tid),
+                )
+
+                if overwrite_hotcues:
+                    conn.execute(
+                        "DELETE FROM cues WHERE track_id = ? AND type = 1",
+                        (tid,),
+                    )
+                    existing_slots: set[int] = set()
+                else:
+                    rows = conn.execute(
+                        "SELECT hotcue FROM cues WHERE track_id = ? AND type = 1",
+                        (tid,),
+                    ).fetchall()
+                    existing_slots = {int(r["hotcue"]) for r in rows}
+
+                for hc in hotcues:
+                    if not overwrite_hotcues and hc.slot in existing_slots:
+                        continue
+                    conn.execute(
+                        """
+                        INSERT INTO cues (track_id, type, position, length, hotcue, label, color)
+                        VALUES (?, 1, ?, 0, ?, ?, ?)
+                        """,
+                        (
+                            tid,
+                            int(hc.position),
+                            int(hc.slot),
+                            hc.label,
+                            int(hc.color),
+                        ),
+                    )
+                    existing_slots.add(int(hc.slot))
+
+                if hotcues:
+                    primary = min(hotcues, key=lambda h: h.slot)
+                    cuepoint = int(round(2.0 * primary.frame))
+                    conn.execute(
+                        "UPDATE library SET cuepoint = ? WHERE id = ?",
+                        (cuepoint, tid),
+                    )
         finally:
             conn.close()
 
