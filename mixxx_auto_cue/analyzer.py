@@ -23,7 +23,7 @@ FEATURE_SR = 22050
 KICK_HOP = 128          # ~2.902 ms per frame at 44.1 kHz
 KICK_WIN = 512          # ~11.6 ms Hann RMS window suppresses 60 Hz cycle ripple
 FEATURE_HOP = 512       # ~23.22 ms per frame at 22.05 kHz
-DEFAULT_MODEL_PATH = Path("/home/slientbob/Projects/mixxx-auto-cue/models/beat_this-final0.ckpt")
+DEFAULT_MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "beat_this-final0.ckpt"
 
 MIN_BPM = 72.0
 MAX_BPM = 180.0
@@ -273,61 +273,133 @@ def _fit_constant_tempo(beats: np.ndarray) -> tuple[float, float, float]:
     if valid_dts.size == 0:
         return 120.0, float(beats[0]), 0.0
 
+    min_period = 60.0 / MAX_BPM
     dt_med = float(np.median(valid_dts))
-    # Multi-beat span median defeats beat-tracker frame quantization (beat_this 20ms, librosa 11.6ms)
-    dt_init = dt_med
-    for span in (16, 8, 4):
-        if beats.size > span + 8:
-            span_dts = (beats[span:] - beats[:-span]) / float(span)
-            valid_span = span_dts[np.abs(span_dts - dt_med) <= 0.12 * dt_med]
-            if valid_span.size >= 4:
-                dt_init = float(np.median(valid_span))
-                break
-    else:
-        tight = valid_dts[np.abs(valid_dts - dt_med) <= 0.10 * dt_med]
-        if tight.size >= 3:
-            dt_init = float(np.median(tight))
 
-    # Pick anchor beat with strongest local consensus
-    best_inliers = np.array([], dtype=bool)
-    best_k = np.array([], dtype=np.int64)
+    # Build candidate initial periods to defeat bimodal beat intervals (e.g. half-time + full-time dubstep)
+    raw_seeds: list[float] = [dt_med]
+    bin_edges = np.arange(0.25, 1.50 + 0.025, 0.025)
+    counts, _ = np.histogram(valid_dts, bins=bin_edges)
+    peak_seeds: list[float] = []
+    for b_idx in np.argsort(counts)[::-1]:
+        if counts[b_idx] <= 0 or len(peak_seeds) >= 4:
+            break
+        center = 0.5 * float(bin_edges[b_idx] + bin_edges[b_idx + 1])
+        local = valid_dts[np.abs(valid_dts - center) <= 0.03]
+        if local.size == 0:
+            continue
+        p_local = float(np.median(local))
+        if all(abs(p_local - existing) / existing > 0.015 for existing in peak_seeds):
+            peak_seeds.append(p_local)
+    raw_seeds.extend(peak_seeds)
+
+    # Include half-periods so half-time (e.g. 70 BPM) and full-time (140 BPM) beats align on one integer grid
+    expanded: list[float] = []
+    for p in raw_seeds:
+        expanded.append(p)
+        if p * 0.5 >= 0.30:
+            expanded.append(p * 0.5)
+
+    # Restrict to <= MAX_BPM (avoid 2x harmonics artificially doubling tolerance) and deduplicate within 1.5%
+    candidate_dts: list[float] = []
+    for p in expanded:
+        if p < min_period - 1e-6:
+            continue
+        if all(abs(p - c) / c > 0.015 for c in candidate_dts):
+            candidate_dts.append(p)
+    if not candidate_dts:
+        fallback_p = dt_med
+        while fallback_p < min_period - 1e-6:
+            fallback_p *= 2.0
+        candidate_dts.append(fallback_p)
+
     sample_indices = np.linspace(0, beats.size - 1, min(15, beats.size), dtype=int)
-    for idx in sample_indices:
-        b_ref = beats[idx]
-        k = np.rint((beats - b_ref) / dt_init).astype(np.int64)
-        residuals = np.abs(beats - (b_ref + k * dt_init))
-        inliers = residuals <= 0.08 * dt_init
-        if np.sum(inliers) > np.sum(best_inliers):
-            best_inliers = inliers
-            best_k = k
 
-    if np.sum(best_inliers) >= 4:
-        k_in = best_k[best_inliers].astype(np.float64)
-        t_in = beats[best_inliers]
-        slope, intercept = np.polyfit(k_in, t_in, 1)
-        # Re-run one tighter refinement pass
-        k_ref = np.rint((beats - intercept) / slope).astype(np.int64)
-        res_ref = np.abs(beats - (intercept + k_ref * slope))
-        inliers2 = res_ref <= 0.05 * slope
-        if np.sum(inliers2) >= 4:
-            slope, intercept = np.polyfit(k_ref[inliers2].astype(np.float64), beats[inliers2], 1)
-            inlier_ratio = float(np.mean(inliers2))
+    def _evaluate_candidate(dt_cand: float) -> tuple[float, float, float, float]:
+        # Multi-beat span median defeats beat-tracker frame quantization (beat_this 20ms, librosa 11.6ms)
+        dt_init = dt_cand
+        for span in (16, 8, 4):
+            if beats.size > span + 8:
+                span_dts = (beats[span:] - beats[:-span]) / float(span)
+                valid_span = span_dts[np.abs(span_dts - dt_cand) <= 0.12 * dt_cand]
+                if valid_span.size >= 4:
+                    dt_init = float(np.median(valid_span))
+                    break
         else:
-            inlier_ratio = float(np.mean(best_inliers))
-        period = float(slope)
-        t0 = float(intercept % period)
-    else:
-        period = dt_init
-        t0 = float(beats[0] % period)
-        inlier_ratio = float(np.mean(np.abs(valid_dts - dt_init) <= 0.10 * dt_init))
+            tight = valid_dts[np.abs(valid_dts - dt_cand) <= 0.10 * dt_cand]
+            if tight.size >= 3:
+                dt_init = float(np.median(tight))
 
-    bpm = 60.0 / period
+        # Pick anchor beat with strongest local consensus
+        best_inliers = np.array([], dtype=bool)
+        best_k = np.array([], dtype=np.int64)
+        for idx in sample_indices:
+            b_ref = beats[idx]
+            k = np.rint((beats - b_ref) / dt_init).astype(np.int64)
+            residuals = np.abs(beats - (b_ref + k * dt_init))
+            inliers = residuals <= 0.08 * dt_init
+            if np.sum(inliers) > np.sum(best_inliers):
+                best_inliers = inliers
+                best_k = k
+
+        if np.sum(best_inliers) >= 4:
+            k_in = best_k[best_inliers].astype(np.float64)
+            t_in = beats[best_inliers]
+            if np.ptp(k_in) > 0:
+                slope, intercept = np.polyfit(k_in, t_in, 1)
+            else:
+                slope, intercept = dt_init, float(np.median(t_in))
+            if not np.isfinite(slope) or slope <= 0:
+                slope, intercept = dt_init, float(beats[0])
+            # Re-run one tighter refinement pass
+            k_ref = np.rint((beats - intercept) / slope).astype(np.int64)
+            res_ref = np.abs(beats - (intercept + k_ref * slope))
+            inliers2 = res_ref <= 0.05 * slope
+            if np.sum(inliers2) >= 4 and np.ptp(k_ref[inliers2]) > 0:
+                slope2, intercept2 = np.polyfit(k_ref[inliers2].astype(np.float64), beats[inliers2], 1)
+                if np.isfinite(slope2) and slope2 > 0:
+                    slope, intercept = slope2, intercept2
+                inlier_ratio = float(np.mean(inliers2))
+            else:
+                inlier_ratio = float(np.mean(best_inliers))
+            period = float(slope)
+            t0 = float(intercept % period)
+        else:
+            period = dt_init
+            t0 = float(beats[0] % period)
+            inlier_ratio = float(np.mean(np.abs(valid_dts - dt_init) <= 0.10 * dt_init))
+
+        angles = 2.0 * np.pi * ((beats - t0) % period) / period
+        circ_r = float(np.hypot(np.mean(np.cos(angles)), np.mean(np.sin(angles))))
+        return period, t0, inlier_ratio, circ_r
+
+    best_period = candidate_dts[0]
+    best_t0 = 0.0
+    best_inlier_ratio = -1.0
+    best_score = (-1.0, -1.0)
+    for dt_cand in candidate_dts:
+        period, t0, inlier_ratio, circ_r = _evaluate_candidate(dt_cand)
+        if period < min_period * 0.995:
+            continue
+        score = (inlier_ratio, circ_r)
+        if score > best_score:
+            best_score = score
+            best_period = period
+            best_t0 = t0
+            best_inlier_ratio = inlier_ratio
+
+    if best_inlier_ratio < 0.0:
+        best_period, best_t0, best_inlier_ratio, _ = _evaluate_candidate(candidate_dts[0])
+
+    bpm = 60.0 / best_period
     # Fold octave strictly into [72, 180] BPM
     while bpm < MIN_BPM:
         bpm *= 2.0
     while bpm > MAX_BPM:
         bpm /= 2.0
-    return bpm, t0, inlier_ratio
+    folded_period = 60.0 / bpm
+    best_t0 = float(best_t0 % folded_period)
+    return bpm, best_t0, best_inlier_ratio
 
 
 def _circular_beat_phase(beats: np.ndarray, period: float) -> float:
@@ -1069,7 +1141,7 @@ def analyze_track(
     artist: str | None = None,
     old_bpm: float | None = None,
     duration_sec: float | None = None,
-    model_path: str | Path | None = "/home/slientbob/Projects/mixxx-auto-cue/models/beat_this-final0.ckpt",
+    model_path: str | Path | None = DEFAULT_MODEL_PATH,
 ) -> TrackAnalysis:
     """Analyze a track for constant BeatGrid-2.0 kick-phase lock and up to 8 Bar-1 hotcues."""
     audio_path = Path(path)

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from mixxx_auto_cue.analyzer import analyze_track
+from mixxx_auto_cue.analyzer import _fit_constant_tempo, analyze_track
 
 
 def _add_kick(buf: np.ndarray, start_sec: float, sr: int, amp: float = 0.85, base_hz: float = 60.0) -> None:
@@ -277,3 +277,38 @@ def test_hiphop_92_bpm_beatgrid_and_cues(tmp_path: Path) -> None:
         if idx > 0:
             assert hc.bar_index - ordered[idx - 1].bar_index >= 4
             assert hc.time_sec > ordered[idx - 1].time_sec
+
+
+def test_fit_constant_tempo_bimodal_dubstep_beats() -> None:
+    """Bimodal half-time (70 BPM) + full-time (140 BPM) + noisy fast intro recovers 140.00 BPM."""
+    rng = np.random.default_rng(206)
+    p140 = 60.0 / 140.0  # 0.428571s
+    p70 = 60.0 / 70.0    # 0.857143s
+    anchor = 1.234
+
+    # Noisy fast intro/riser ticks (300 BPM / 0.26-0.36s) pushing median(valid_dts) into the empty valley
+    intro_dts = rng.uniform(0.26, 0.36, size=70)
+    intro_beats = np.cumsum(intro_dts)
+
+    # Full-time 140 BPM build/drop section aligned to anchor
+    k_full = np.arange(70, 130)
+    full_beats = anchor + k_full * p140 + rng.normal(0.0, 0.004, size=k_full.size)
+
+    # Half-time 70 BPM dubstep drop section aligned to the SAME 140 BPM grid (even k)
+    k_half = np.arange(130, 390, 2)  # 130 beats at 0.857s spacing
+    half_beats = anchor + k_half * p140 + rng.normal(0.0, 0.004, size=k_half.size)
+
+    beats = np.sort(np.concatenate([intro_beats, full_beats, half_beats]))
+    dts = np.diff(beats)
+    valid_dts = dts[(dts > 0.25) & (dts < 1.5)]
+    dt_med = float(np.median(valid_dts))
+    # Verify test genuinely reproduces the empty-valley median trap between 140 BPM and 70 BPM
+    assert 0.50 <= dt_med <= 0.75, f"Expected median in valley [0.50, 0.75], got {dt_med:.3f}s"
+    assert np.sum((valid_dts >= 0.50) & (valid_dts <= 0.75)) == 0
+    assert np.sum(np.abs(valid_dts - p70) < 0.05) >= 120
+    assert np.sum(np.abs(valid_dts - p140) < 0.05) >= 50
+
+    bpm, _, inlier_ratio = _fit_constant_tempo(beats)
+    assert abs(bpm - 140.0) <= 0.1, f"Expected 140.00 ± 0.1 BPM on bimodal dubstep beats, got {bpm:.4f}"
+    # 190 real 140/70 BPM beats match out of 260 total (~0.73+ inliers)
+    assert inlier_ratio >= 0.72, f"Expected high inlier_ratio on bimodal beats, got {inlier_ratio:.3f}"
